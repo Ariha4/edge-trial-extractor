@@ -44,6 +44,34 @@ def test_json_wrapped_in_extra_text_is_parsed():
     assert parsed["study_type"] == "OBSERVATIONAL"
 
 
+def test_braces_after_the_answer_do_not_break_parsing():
+    reply = '{"study_type": "INTERVENTIONAL"}\n\nNote: names are copied {verbatim} from the text.'
+    parsed, parsed_ok = parse_prediction(reply)
+    assert parsed_ok
+    assert parsed["study_type"] == "INTERVENTIONAL"
+
+
+def test_first_answer_wins_when_the_model_repeats_itself():
+    first = '{"study_type": "INTERVENTIONAL", "conditions": ["Stroke"]}'
+    second = '{"study_type": "OBSERVATIONAL", "conditions": []}'
+    parsed, parsed_ok = parse_prediction(first + "\n" + second)
+    assert parsed_ok
+    assert parsed["conditions"] == ["Stroke"]
+
+
+def test_object_without_answer_keys_is_skipped():
+    parsed, parsed_ok = parse_prediction('{"note": "draft"} final: {"study_type": "OBSERVATIONAL"}')
+    assert parsed_ok
+    assert parsed == {"study_type": "OBSERVATIONAL"}
+
+
+def test_object_nested_in_a_truncated_answer_is_not_valid():
+    # Cut off at max_new_tokens: the inner object decodes, but it is not an answer.
+    parsed, parsed_ok = parse_prediction('{"study_type": "INTERVENTIONAL", "meta": {"source": "text"}, "cond')
+    assert not parsed_ok
+    assert parsed == {}
+
+
 def test_partial_overlap_f1():
     reference = make_reference()
     # one of two conditions right, plus one wrong condition: P = 1/2, R = 1/2, F1 = 0.5

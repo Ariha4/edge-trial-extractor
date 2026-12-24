@@ -1,7 +1,7 @@
 """Score model outputs against the answer key.
 
 Metrics:
-    valid_json_rate      share of outputs that parse as a JSON object
+    valid_json_rate      share of outputs containing a JSON object with an answer key
     study_type_accuracy  exact match on study_type
     <list field>_f1      micro F1 over normalized strings, for intervention_types,
                          interventions, and conditions
@@ -17,19 +17,31 @@ from trialx.text_utils import normalize
 LIST_FIELDS = ["intervention_types", "interventions", "conditions"]
 
 
+ANSWER_KEYS = {"study_type", *LIST_FIELDS}
+_JSON_DECODER = json.JSONDecoder()
+
+
 def parse_prediction(raw_output):
-    """Pull the first JSON object out of a model reply. Returns (dict, parsed_ok)."""
-    start_index = raw_output.find("{")
-    end_index = raw_output.rfind("}")
-    if start_index == -1 or end_index <= start_index:
-        return {}, False
-    try:
-        parsed = json.loads(raw_output[start_index:end_index + 1])
-    except json.JSONDecodeError:
-        return {}, False
-    if not isinstance(parsed, dict):
-        return {}, False
-    return parsed, True
+    """Pull the answer object out of a model reply. Returns (dict, parsed_ok).
+
+    The answer is the first complete JSON object in the reply that has at least one of the
+    answer keys. Each "{" is tried in turn and decoded only as far as its matching "}", so text
+    after the answer (a note with braces in it, or the model repeating itself until it runs out
+    of tokens) does not turn a correct answer into a parse failure. Requiring an answer key stops
+    a small object nested inside a truncated answer from counting as valid JSON.
+    """
+    search_from = 0
+    while True:
+        start_index = raw_output.find("{", search_from)
+        if start_index == -1:
+            return {}, False
+        search_from = start_index + 1
+        try:
+            parsed, _ = _JSON_DECODER.raw_decode(raw_output, start_index)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and ANSWER_KEYS & parsed.keys():
+            return parsed, True
 
 
 def to_normalized_set(value):
