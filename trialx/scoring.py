@@ -67,39 +67,55 @@ def f1_from_counts(true_positives, false_positives, false_negatives):
     return 2 * precision * recall / (precision + recall)
 
 
-def score(predictions, references):
-    """predictions: list of raw model output strings. references: list of label dicts."""
-    if len(predictions) != len(references):
-        raise ValueError("predictions and references must be the same length")
+def score_example(raw_output, reference):
+    """Score one reply: whether it parsed, whether study_type matched, and tp/fp/fn per list field.
 
-    valid_json_count = 0
-    study_type_correct = 0
+    Keeping per-example counts (instead of only running totals) lets trialx.compare resample
+    examples for bootstrap confidence intervals and rebuild micro F1 from any subset.
+    """
+    predicted, parsed_ok = parse_prediction(raw_output)
+    predicted_study_type = str(predicted.get("study_type", "")).strip().upper()
+
     counts = {}
     for field_name in LIST_FIELDS:
-        counts[field_name] = {"tp": 0, "fp": 0, "fn": 0}
+        predicted_set = to_normalized_set(predicted.get(field_name, []))
+        reference_set = to_normalized_set(reference[field_name])
+        field_counts = {"tp": 0, "fp": 0, "fn": 0}
+        for item in predicted_set:
+            if item in reference_set:
+                field_counts["tp"] += 1
+            else:
+                field_counts["fp"] += 1
+        for item in reference_set:
+            if item not in predicted_set:
+                field_counts["fn"] += 1
+        counts[field_name] = field_counts
 
-    for raw_output, reference in zip(predictions, references, strict=True):
-        predicted, parsed_ok = parse_prediction(raw_output)
-        if parsed_ok:
+    return {
+        "parsed_ok": parsed_ok,
+        "study_type_correct": predicted_study_type == reference["study_type"],
+        "counts": counts,
+    }
+
+
+def aggregate(example_scores):
+    """Turn a list of score_example() results into the metrics dict (micro F1 per list field)."""
+    valid_json_count = 0
+    study_type_correct = 0
+    totals = {}
+    for field_name in LIST_FIELDS:
+        totals[field_name] = {"tp": 0, "fp": 0, "fn": 0}
+
+    for example_score in example_scores:
+        if example_score["parsed_ok"]:
             valid_json_count += 1
-
-        predicted_study_type = str(predicted.get("study_type", "")).strip().upper()
-        if predicted_study_type == reference["study_type"]:
+        if example_score["study_type_correct"]:
             study_type_correct += 1
-
         for field_name in LIST_FIELDS:
-            predicted_set = to_normalized_set(predicted.get(field_name, []))
-            reference_set = to_normalized_set(reference[field_name])
-            for item in predicted_set:
-                if item in reference_set:
-                    counts[field_name]["tp"] += 1
-                else:
-                    counts[field_name]["fp"] += 1
-            for item in reference_set:
-                if item not in predicted_set:
-                    counts[field_name]["fn"] += 1
+            for count_name in ("tp", "fp", "fn"):
+                totals[field_name][count_name] += example_score["counts"][field_name][count_name]
 
-    example_count = len(references)
+    example_count = len(example_scores)
     metrics = {
         "examples": example_count,
         "valid_json_rate": valid_json_count / example_count if example_count else 0.0,
@@ -107,9 +123,19 @@ def score(predictions, references):
     }
     overall_parts = [metrics["study_type_accuracy"]]
     for field_name in LIST_FIELDS:
-        field_counts = counts[field_name]
-        field_f1 = f1_from_counts(field_counts["tp"], field_counts["fp"], field_counts["fn"])
+        field_totals = totals[field_name]
+        field_f1 = f1_from_counts(field_totals["tp"], field_totals["fp"], field_totals["fn"])
         metrics[f"{field_name}_f1"] = field_f1
         overall_parts.append(field_f1)
     metrics["overall"] = sum(overall_parts) / len(overall_parts)
     return metrics
+
+
+def score(predictions, references):
+    """predictions: list of raw model output strings. references: list of label dicts."""
+    if len(predictions) != len(references):
+        raise ValueError("predictions and references must be the same length")
+    example_scores = []
+    for raw_output, reference in zip(predictions, references, strict=True):
+        example_scores.append(score_example(raw_output, reference))
+    return aggregate(example_scores)
