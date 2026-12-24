@@ -73,6 +73,14 @@ bash scripts/run_benchmarks.sh 20   # smoke test on 20 examples
 bash scripts/run_benchmarks.sh      # full test set
 python -m trialx.report             # re-render the results table at any time
 ```
+To tell whether a gap between two rows is real or just which trials landed in the test set,
+compare the runs example by example:
+```bash
+python -m trialx.compare results/ft_fp16.json results/ft_gguf_q4.json
+```
+This writes `results/compare_ft_gguf_q4_vs_ft_fp16.md` with each metric's difference, a 95%
+paired bootstrap interval for it, and the trials that scored lower in the second run.
+
 Each run writes `results/<run-name>.json` with the raw outputs plus what is needed to
 reproduce it: git commit, SHA-256 of the test file, example count, warmup, threads, and
 library versions. One untimed warmup generation runs before timing (`--warmup`) so
@@ -88,6 +96,8 @@ first-call setup is not counted as latency.
   prediction, not skipped, so broken outputs lower the score instead of hiding.
 - **Loss on the answer only.** Training uses prompt/completion pairs, so the model is
   trained to produce the JSON, not to reproduce the trial text.
+- **Paired comparisons.** `trialx.compare` resamples the same examples for both runs, so the
+  interval reflects the difference between models, not two independent sets of noise.
 - **Comparable runs.** Rerunning a configuration replaces its row in `summary.csv`, and the
   report warns when rows were scored on different numbers of test examples.
 - **Same prompt everywhere.** `trialx/prompts.py` is shared by training and evaluation.

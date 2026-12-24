@@ -22,5 +22,6 @@ jobs:
         run: |
           python -m trialx.evaluate --help > /dev/null
           python -m trialx.report --help > /dev/null
+          python -m trialx.compare --help > /dev/null
           bash -n scripts/run_benchmarks.sh
           bash -n scripts/quantize.sh
